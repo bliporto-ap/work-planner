@@ -689,7 +689,7 @@
       return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
     };
 
-    const COURSES = [
+    const DEFAULT_COURSES = [
       { id: 'eng', name: 'English 10', color: 'bg-purple-100 text-purple-800 border-purple-200', dot: 'bg-purple-500' },
       { id: 'bio', name: 'AP Biology', color: 'bg-emerald-100 text-emerald-800 border-emerald-200', dot: 'bg-emerald-500' },
       { id: 'alg', name: 'Algebra II', color: 'bg-blue-100 text-blue-800 border-blue-200', dot: 'bg-blue-500' },
@@ -697,6 +697,48 @@
       { id: 'span', name: 'Spanish III', color: 'bg-rose-100 text-rose-800 border-rose-200', dot: 'bg-rose-500' },
       { id: 'other', name: 'General / Advisory', color: 'bg-slate-100 text-slate-800 border-slate-200', dot: 'bg-slate-500' },
     ];
+
+    const COURSE_PALETTE = [
+      { color: 'bg-purple-100 text-purple-800 border-purple-200', dot: 'bg-purple-500' },
+      { color: 'bg-emerald-100 text-emerald-800 border-emerald-200', dot: 'bg-emerald-500' },
+      { color: 'bg-blue-100 text-blue-800 border-blue-200', dot: 'bg-blue-500' },
+      { color: 'bg-amber-100 text-amber-800 border-amber-200', dot: 'bg-amber-500' },
+      { color: 'bg-rose-100 text-rose-800 border-rose-200', dot: 'bg-rose-500' },
+      { color: 'bg-cyan-100 text-cyan-800 border-cyan-200', dot: 'bg-cyan-500' },
+      { color: 'bg-indigo-100 text-indigo-800 border-indigo-200', dot: 'bg-indigo-500' },
+      { color: 'bg-teal-100 text-teal-800 border-teal-200', dot: 'bg-teal-500' },
+    ];
+
+    function cleanSchoologyCourseName(rawName) {
+      return rawName
+        .replace(/\s*[-:(]\s*(Sec|Section|Per|Period|Block|Hr|Hour)\s*[\w-]+\)?$/i, '')
+        .replace(/\s*\([^)]*(Sec|Section|Per|Period|Block|202\d)[^)]*\)$/i, '')
+        .trim();
+    }
+
+    function extractSchoologyCourse(summary, categories = '') {
+      if (categories && categories.trim()) {
+        const catName = cleanSchoologyCourseName(categories.split(',')[0].trim());
+        if (catName) return { courseName: catName, cleanTitle: summary };
+      }
+      // Pattern 1: "[AP Biology - Sec 2] Lab Report Due"
+      const bracketMatch = summary.match(/^\[([^\]]+)\]\s*(.+)$/);
+      if (bracketMatch) {
+        return {
+          courseName: cleanSchoologyCourseName(bracketMatch[1]),
+          cleanTitle: bracketMatch[2].trim(),
+        };
+      }
+      // Pattern 2: "Algebra II: Chapter 4 Quiz"
+      const colonMatch = summary.match(/^([^:]{2,50}):\s+(.+)$/);
+      if (colonMatch && !/^(due|reminder|hw|homework|quiz|test|exam|project|essay|lab)$/i.test(colonMatch[1].trim())) {
+        return {
+          courseName: cleanSchoologyCourseName(colonMatch[1]),
+          cleanTitle: colonMatch[2].trim(),
+        };
+      }
+      return { courseName: null, cleanTitle: summary };
+    }
 
     const getDefaultChunkRationale = (phase) => {
       const p = (phase || '').toLowerCase();
@@ -719,7 +761,7 @@
       const daysUntil = Math.max(1, getDaysUntil(dueDate));
       const cleanTitle = (title || 'Assignment').trim();
       const lower = `${cleanTitle} ${notes || ''}`.toLowerCase();
-      const courseObj = COURSES.find((c) => c.id === courseId) || COURSES[5];
+      const courseObj = DEFAULT_COURSES.find((c) => c.id === courseId) || DEFAULT_COURSES[5];
       const subjectName = courseObj.name;
 
       // Detect specific subject/domain from courseId OR keywords in title/notes
@@ -1209,14 +1251,35 @@
       const blocks = unfolded.split('BEGIN:VEVENT');
       const parsedTasks = [];
       const parsedEvents = [];
+      const discoveredCoursesMap = new Map();
+
+      const registerCourse = (courseName) => {
+        if (!courseName) return 'other';
+        const slug = 'sch-' + courseName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+        if (!discoveredCoursesMap.has(slug)) {
+          const style = COURSE_PALETTE[discoveredCoursesMap.size % COURSE_PALETTE.length];
+          discoveredCoursesMap.set(slug, {
+            id: slug,
+            name: courseName,
+            color: style.color,
+            dot: style.dot,
+          });
+        }
+        return slug;
+      };
 
       blocks.slice(1).forEach((block, idx) => {
         const summaryMatch = block.match(/SUMMARY(?:;[^:]*)?:(.*)/);
         const dtStartMatch = block.match(/DTSTART(?:;[^:]*)?:(\d{8})(?:T(\d{4}))?/);
         const descMatch = block.match(/DESCRIPTION(?:;[^:]*)?:(.*)/);
+        const catMatch = block.match(/CATEGORIES(?:;[^:]*)?:(.*)/);
 
         if (summaryMatch && dtStartMatch) {
           const rawSummary = summaryMatch[1].trim().replace(/\\,/g, ',').replace(/\\;/g, ';');
+          const rawCategories = catMatch ? catMatch[1].trim().replace(/\\,/g, ',') : '';
+          const { courseName, cleanTitle } = extractSchoologyCourse(rawSummary, rawCategories);
+          const courseId = registerCourse(courseName);
+
           const rawDate = dtStartMatch[1];
           const rawTime = dtStartMatch[2];
           const formattedDate = `${rawDate.slice(0, 4)}-${rawDate.slice(4, 6)}-${rawDate.slice(6, 8)}`;
@@ -1233,20 +1296,12 @@
             formattedTime = `${hh}:${mm} ${ampm}`;
           }
 
-          let courseId = 'other';
-          const lower = rawSummary.toLowerCase();
-          if (lower.includes('bio') || lower.includes('science') || lower.includes('chem') || lower.includes('phys')) courseId = 'bio';
-          else if (lower.includes('eng') || lower.includes('lit') || lower.includes('read')) courseId = 'eng';
-          else if (lower.includes('alg') || lower.includes('math') || lower.includes('calc') || lower.includes('geom')) courseId = 'alg';
-          else if (lower.includes('hist') || lower.includes('gov') || lower.includes('econ')) courseId = 'hist';
-          else if (lower.includes('span') || lower.includes('french') || lower.includes('lang')) courseId = 'span';
-
           const isAssignment = /due|homework|quiz|test|essay|lab|project|assignment|worksheet|discussion|submit/i.test(rawSummary);
           const isTestOrStudy = /quiz|test|exam/i.test(rawSummary);
           if (isAssignment) {
             parsedTasks.push({
               id: `ics-task-${Date.now()}-${idx}`,
-              title: rawSummary,
+              title: cleanTitle || rawSummary,
               courseId,
               source: 'schoology',
               type: isTestOrStudy ? 'assessment' : 'homework',
@@ -1262,7 +1317,7 @@
           } else {
             parsedEvents.push({
               id: `ics-ev-${Date.now()}-${idx}`,
-              title: rawSummary,
+              title: cleanTitle || rawSummary,
               date: formattedDate,
               time: formattedTime,
               source: 'schoology',
@@ -1271,7 +1326,9 @@
           }
         }
       });
-      return { parsedTasks, parsedEvents };
+
+      const parsedCourses = Array.from(discoveredCoursesMap.values());
+      return { parsedTasks, parsedEvents, parsedCourses };
     }
 
     // Export current FocusFlow tasks & benchmarks as an .ics file to subscribe/share back to Schoology or Apple/Google Calendar
@@ -1595,6 +1652,7 @@
 
       const [tasks, setTasks] = useState(saved?.tasks || INITIAL_ITEMS);
       const [events, setEvents] = useState(saved?.events || INITIAL_EVENTS);
+      const [courses, setCourses] = useState(saved?.courses || DEFAULT_COURSES);
       const [viewMode, setViewMode] = useState('list');
       const [dashboardMinimized, setDashboardMinimized] = useState(false);
       const [selectedCourse, setSelectedCourse] = useState('all');
@@ -1784,6 +1842,7 @@
           JSON.stringify({
             tasks,
             events,
+            courses,
             viewMode,
             expandedTaskIds,
             syncStatus,
@@ -1797,7 +1856,7 @@
           })
         );
         setSaveIndicator(ok ? 'Saved on device' : 'Session active');
-      }, [tasks, events, viewMode, expandedTaskIds, syncStatus, icsUrl, language, defaultChunkingEnabled, autoChunkMinDays, autoSyncNewDay, lastAutoSyncDate]);
+      }, [tasks, events, courses, viewMode, expandedTaskIds, syncStatus, icsUrl, language, defaultChunkingEnabled, autoChunkMinDays, autoSyncNewDay, lastAutoSyncDate]);
 
       // Focus Timer Countdown Interval
       useEffect(() => {
@@ -1879,7 +1938,7 @@
         setTimerState((prev) => ({ ...prev, active: false, completedBanner: false, taskId: null, chunkId: null }));
       };
 
-      const getCourse = (id) => COURSES.find((c) => c.id === id) || COURSES[5];
+      const getCourse = (id) => courses.find((c) => c.id === id) || courses[courses.length - 1] || DEFAULT_COURSES[5];
 
       const stats = useMemo(() => {
         let totalChunks = 0;
@@ -2306,18 +2365,32 @@
           safeStorage.removeItem(STORAGE_KEY);
           setTasks(INITIAL_ITEMS);
           setEvents(INITIAL_EVENTS);
+          setCourses(DEFAULT_COURSES);
           setSyncStatus('Reset to sample data');
         }
       };
 
       const ingestICSText = (text, sourceLabel = 'Schoology feed') => {
-        const { parsedTasks, parsedEvents } = parseICSContent(text);
+        const { parsedTasks, parsedEvents, parsedCourses } = parseICSContent(text);
         if (parsedTasks.length === 0 && parsedEvents.length === 0) {
           setSyncFeedback({
             type: 'error',
             text: 'No calendar events (VEVENT) were found in that .ics feed. Double-check that you copied the full Schoology iCal URL.',
           });
           return false;
+        }
+
+        if (parsedCourses && parsedCourses.length > 0) {
+          setCourses((prev) => {
+            const hasOnlyDefaults = prev.every((c) => DEFAULT_COURSES.some((d) => d.id === c.id));
+            const base = hasOnlyDefaults ? [] : prev.filter((c) => c.id !== 'other');
+            const mergedMap = new Map(base.map((c) => [c.id, c]));
+            parsedCourses.forEach((c) => {
+              if (!mergedMap.has(c.id)) mergedMap.set(c.id, c);
+            });
+            const generalCourse = DEFAULT_COURSES.find((d) => d.id === 'other');
+            return [...Array.from(mergedMap.values()), generalCourse];
+          });
         }
 
         const existingTaskKeys = new Set(tasks.map((t) => `${t.title}__${t.dueDate}`));
@@ -3471,7 +3544,7 @@
                   </button>
                 </div>
                 <div className="space-y-2">
-                  {COURSES.slice(0, 4).map((c) => {
+                  {courses.filter((c) => c.id !== 'other').slice(0, 4).map((c) => {
                     const cTasks = tasks.filter((t) => t.courseId === c.id);
                     const total = cTasks.reduce((acc, t) => acc + t.chunks.length, 0);
                     const done = cTasks.reduce((acc, t) => acc + t.chunks.filter((ch) => ch.completed).length, 0);
@@ -3508,7 +3581,7 @@
               >
                 {t('allClasses', { count: tasks.length })}
               </button>
-              {COURSES.map((c) => (
+              {courses.map((c) => (
                 <button
                   key={c.id}
                   onClick={() => setSelectedCourse(c.id)}
@@ -4336,7 +4409,7 @@
                         onChange={(e) => setFormCourse(e.target.value)}
                         className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
                       >
-                        {COURSES.map((c) => (
+                        {courses.map((c) => (
                           <option key={c.id} value={c.id}>
                             {c.name}
                           </option>
