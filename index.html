@@ -2356,8 +2356,9 @@
 
         const candidates = [
           cleaned,
+          `https://cors.x2u.in/${cleaned}`,
           `https://api.allorigins.win/raw?url=${encodeURIComponent(cleaned)}`,
-          `https://corsproxy.io/?${encodeURIComponent(cleaned)}`,
+          `https://thingproxy.freeboard.io/fetch/${cleaned}`,
         ];
 
         let fetchedText = null;
