@@ -187,8 +187,8 @@
         thisMonth: 'This Month',
         nextMonth: 'Next Month →',
         openDay: 'Open day',
-        footerSubtitle: 'Shrewsbury Public Schools Student Executive Function Tool',
-        footerRight: 'Optimized for iPad, Smartphone & Desktop • Saved automatically',
+        footerSubtitle: 'Shrewsbury High School Student Executive Function Tool',
+        footerRight: 'Developed by Brian Liporto',
       },
       es: {
         appTitleMain: 'Planificador',
@@ -1653,7 +1653,7 @@
       const [tasks, setTasks] = useState(saved?.tasks || INITIAL_ITEMS);
       const [events, setEvents] = useState(saved?.events || INITIAL_EVENTS);
       const [courses, setCourses] = useState(saved?.courses || DEFAULT_COURSES);
-      const [viewMode, setViewMode] = useState('list');
+      const [viewMode, setViewMode] = useState('basic');
       const [dashboardMinimized, setDashboardMinimized] = useState(false);
       const [selectedCourse, setSelectedCourse] = useState('all');
       const [expandedTaskIds, setExpandedTaskIds] = useState({});
