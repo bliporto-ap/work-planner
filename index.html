@@ -710,50 +710,71 @@
     ];
 
     function cleanSchoologyCourseName(rawName) {
+      if (!rawName) return '';
       return rawName
-        .replace(/\s*[-:(]\s*(Sec|Section|Per|Period|Block|Hr|Hour)\s*[\w-]+\)?$/i, '')
-        .replace(/\s*\([^)]*(Sec|Section|Per|Period|Block|202\d)[^)]*\)$/i, '')
+        // Remove trailing parenthetical section/year info e.g. "(Section 1)" or "(2025-2026)"
+        .replace(/\s*\([^)]*(Sec|Section|Per|Period|Block|Hr|Hour|Term|Quarter|Semester|202\d)[^)]*\)\s*$/i, '')
+        // Remove trailing section/period/block markers after colon, dash, or space
+        .replace(/\s*[-:|–—]?\s*\b(Sec(tion)?|Per(iod)?|Block|Hr|Hour|Room|Rm)\s*[-:#]?\s*[a-z0-9-]+\b.*$/i, '')
+        // Remove standard course codes like "HIST-201" or "ENG101"
+        .replace(/\b[A-Z]{2,5}[-_]?\d{3,4}[A-Z]?\b/g, '')
+        // Clean up leftover trailing punctuation or whitespace
+        .replace(/[:\-|–—]+$/, '')
+        .replace(/\s+/g, ' ')
         .trim();
     }
 
-    function extractSchoologyCourse(summary, description = '', fallbackCalName = null) {
-      // Pattern 1: "[AP Biology - Sec 2] Lab Report Due"
-      const bracketMatch = summary.match(/^\[([^\]]+)\]\s*(.+)$/);
-      if (bracketMatch) {
-        return {
-          rawCourseName: cleanSchoologyCourseName(bracketMatch[1]),
-          cleanTitle: bracketMatch[2].trim(),
-        };
+    function extractSchoologyCourse(summary, categories = '', description = '') {
+      let cleanTitle = summary;
+      let rawCourseName = null;
+
+      // Pattern 1: Trailing parentheses e.g. "Assignment Title (Course Name: Section 1)" or "Assignment Title (Course Name)"
+      const parenMatch = summary.match(/^(.*?)\s*\(([^()]+)\)\s*$/);
+      if (parenMatch && parenMatch[1].trim().length > 0) {
+        cleanTitle = parenMatch[1].trim();
+        const insideParen = parenMatch[2].split(':')[0].trim();
+        rawCourseName = cleanSchoologyCourseName(insideParen);
       }
-      // Pattern 2: "Algebra II: Chapter 4 Quiz" (skip generic prefixes like "Due:" or "HW:")
-      const colonMatch = summary.match(/^([^:]{2,60}):\s+(.+)$/);
-      if (
-        colonMatch &&
-        !/^(due|reminder|hw|homework|quiz|test|exam|project|essay|lab|assignment|classwork)$/i.test(
-          colonMatch[1].trim()
-        )
-      ) {
-        return {
-          rawCourseName: cleanSchoologyCourseName(colonMatch[1]),
-          cleanTitle: colonMatch[2].trim(),
-        };
+
+      // Pattern 2: Leading brackets e.g. "[AP Biology - Sec 2] Lab Report Due"
+      if (!rawCourseName) {
+        const bracketMatch = summary.match(/^\[([^\]]+)\]\s*(.+)$/);
+        if (bracketMatch) {
+          rawCourseName = cleanSchoologyCourseName(bracketMatch[1].split(':')[0]);
+          cleanTitle = bracketMatch[2].trim();
+        }
       }
-      // Pattern 3: DESCRIPTION contains "Course: <Name>"
-      const descCourseMatch = description.match(/(?:^|\n|\s)Course:\s*([^\n\r;]+)/i);
-      if (descCourseMatch) {
-        return {
-          rawCourseName: cleanSchoologyCourseName(descCourseMatch[1]),
-          cleanTitle: summary,
-        };
+
+      // Pattern 3: Prefix with colon e.g. "Course Name - Section 1: Assignment Title" or "Algebra II: Chapter 4 Quiz"
+      if (!rawCourseName) {
+        const colonMatch = summary.match(/^([^:]{2,65}):\s+(.+)$/);
+        if (
+          colonMatch &&
+          !/^(due|reminder|hw|homework|quiz|test|exam|project|essay|lab|reading|unit|module|chapter|ch\.?)$/i.test(
+            colonMatch[1].trim()
+          )
+        ) {
+          const prefixBeforeSection = colonMatch[1].split(/\s+[-–—]\s+/)[0].trim();
+          rawCourseName = cleanSchoologyCourseName(prefixBeforeSection);
+          cleanTitle = colonMatch[2].trim();
+        }
       }
-      // Pattern 4: Fallback to calendar name (when exported from a single course)
-      if (fallbackCalName && !/schoology/i.test(fallbackCalName)) {
-        return {
-          rawCourseName: fallbackCalName,
-          cleanTitle: summary,
-        };
+
+      // Pattern 4: CATEGORIES property in VEVENT
+      if (!rawCourseName && categories && categories.trim()) {
+        const catName = cleanSchoologyCourseName(categories.split(',')[0].trim());
+        if (catName) rawCourseName = catName;
       }
-      return { rawCourseName: null, cleanTitle: summary };
+
+      // Pattern 5: DESCRIPTION contains "Course: <Name>" or "Class: <Name>"
+      if (!rawCourseName && description) {
+        const descCourseMatch = description.match(/(?:^|\n|\s)(?:Course|Class)\s*:\s*([^\n\r;]+)/i);
+        if (descCourseMatch) {
+          rawCourseName = cleanSchoologyCourseName(descCourseMatch[1]);
+        }
+      }
+
+      return { rawCourseName: rawCourseName || null, cleanTitle };
     }
 
     const getDefaultChunkRationale = (phase) => {
@@ -1264,10 +1285,6 @@
     function parseICSContent(icsText) {
       // Unfold RFC 5545 folded lines (CRLF/LF followed by space or tab)
       const unfolded = icsText.replace(/\r?\n[ \t]/g, '');
-      const calNameMatch = unfolded.match(/X-WR-CALNAME(?:;[^:]*)?:(.*)/);
-      const defaultCalCourse = calNameMatch
-        ? cleanSchoologyCourseName(calNameMatch[1].trim())
-        : null;
       const blocks = unfolded.split('BEGIN:VEVENT');
       const parsedTasks = [];
       const parsedEvents = [];
@@ -1292,17 +1309,22 @@
         const summaryMatch = block.match(/SUMMARY(?:;[^:]*)?:(.*)/);
         const dtStartMatch = block.match(/DTSTART(?:;[^:]*)?:(\d{8})(?:T(\d{4}))?/);
         const descMatch = block.match(/DESCRIPTION(?:;[^:]*)?:(.*)/);
+        const catMatch = block.match(/CATEGORIES(?:;[^:]*)?:(.*)/);
 
         if (summaryMatch && dtStartMatch) {
           const rawSummary = summaryMatch[1].trim().replace(/\\,/g, ',').replace(/\\;/g, ';');
+          const rawCategories = catMatch ? catMatch[1].trim().replace(/\\,/g, ',') : '';
           const rawDate = dtStartMatch[1];
           const rawTime = dtStartMatch[2];
           const formattedDate = `${rawDate.slice(0, 4)}-${rawDate.slice(4, 6)}-${rawDate.slice(6, 8)}`;
-          const rawDesc = descMatch
-            ? descMatch[1].trim().replace(/\\n/g, ' ').replace(/\\,/g, ',').slice(0, 180)
+          const fullDescWithNewlines = descMatch
+            ? descMatch[1].trim().replace(/\\n/gi, '\n').replace(/\\,/g, ',').replace(/\\;/g, ';')
+            : '';
+          const rawDesc = fullDescWithNewlines
+            ? fullDescWithNewlines.replace(/\s+/g, ' ').slice(0, 180)
             : 'Synced from Schoology iCal feed';
 
-          const { rawCourseName, cleanTitle } = extractSchoologyCourse(rawSummary, rawDesc, defaultCalCourse);
+          const { rawCourseName, cleanTitle } = extractSchoologyCourse(rawSummary, rawCategories, fullDescWithNewlines);
           const courseId = registerCourse(rawCourseName);
 
           let formattedTime = 'All Day / Schoology';
@@ -2463,10 +2485,41 @@
             return updatedMap[key];
           }
 
-          // 2. Match existing course by name (case-insensitive)
-          const existingMatch = workingCourses.find(
-            (c) => c.name.toLowerCase() === key.toLowerCase()
+          // 2. Match existing course by normalized name, substring, or keyword overlap
+          const normalizedKey = cleanSchoologyCourseName(key).toLowerCase();
+          let existingMatch = workingCourses.find(
+            (c) =>
+              c.id !== 'other' &&
+              (c.name.toLowerCase() === key.toLowerCase() ||
+                cleanSchoologyCourseName(c.name).toLowerCase() === normalizedKey)
           );
+
+          if (!existingMatch && normalizedKey.length >= 3) {
+            existingMatch = workingCourses.find((c) => {
+              if (c.id === 'other') return false;
+              const existingNorm = cleanSchoologyCourseName(c.name).toLowerCase();
+              return (
+                existingNorm.length >= 3 &&
+                (existingNorm.includes(normalizedKey) || normalizedKey.includes(existingNorm))
+              );
+            });
+          }
+
+          if (!existingMatch && normalizedKey.length >= 3) {
+            const incomingWords = normalizedKey.split(/\s+/).filter((w) => w.length > 2);
+            let bestScore = 0;
+            workingCourses.forEach((c) => {
+              if (c.id === 'other') return;
+              const existingWords = cleanSchoologyCourseName(c.name).toLowerCase().split(/\s+/);
+              const overlap = incomingWords.filter((w) => existingWords.includes(w)).length;
+              if (overlap > bestScore) {
+                bestScore = overlap;
+                existingMatch = c;
+              }
+            });
+            if (bestScore < 1) existingMatch = null;
+          }
+
           if (existingMatch) {
             updatedMap[key] = existingMatch.id;
             mapChanged = true;
