@@ -716,11 +716,7 @@
         .trim();
     }
 
-    function extractSchoologyCourse(summary, categories = '', description = '') {
-      if (categories && categories.trim()) {
-        const catName = cleanSchoologyCourseName(categories.split(',')[0].trim());
-        if (catName) return { rawCourseName: catName, cleanTitle: summary };
-      }
+    function extractSchoologyCourse(summary, description = '', fallbackCalName = null) {
       // Pattern 1: "[AP Biology - Sec 2] Lab Report Due"
       const bracketMatch = summary.match(/^\[([^\]]+)\]\s*(.+)$/);
       if (bracketMatch) {
@@ -729,9 +725,14 @@
           cleanTitle: bracketMatch[2].trim(),
         };
       }
-      // Pattern 2: "Algebra II: Chapter 4 Quiz"
-      const colonMatch = summary.match(/^([^:]{2,50}):\s+(.+)$/);
-      if (colonMatch && !/^(due|reminder|hw|homework|quiz|test|exam|project|essay|lab)$/i.test(colonMatch[1].trim())) {
+      // Pattern 2: "Algebra II: Chapter 4 Quiz" (skip generic prefixes like "Due:" or "HW:")
+      const colonMatch = summary.match(/^([^:]{2,60}):\s+(.+)$/);
+      if (
+        colonMatch &&
+        !/^(due|reminder|hw|homework|quiz|test|exam|project|essay|lab|assignment|classwork)$/i.test(
+          colonMatch[1].trim()
+        )
+      ) {
         return {
           rawCourseName: cleanSchoologyCourseName(colonMatch[1]),
           cleanTitle: colonMatch[2].trim(),
@@ -742,6 +743,13 @@
       if (descCourseMatch) {
         return {
           rawCourseName: cleanSchoologyCourseName(descCourseMatch[1]),
+          cleanTitle: summary,
+        };
+      }
+      // Pattern 4: Fallback to calendar name (when exported from a single course)
+      if (fallbackCalName && !/schoology/i.test(fallbackCalName)) {
+        return {
+          rawCourseName: fallbackCalName,
           cleanTitle: summary,
         };
       }
@@ -1256,6 +1264,10 @@
     function parseICSContent(icsText) {
       // Unfold RFC 5545 folded lines (CRLF/LF followed by space or tab)
       const unfolded = icsText.replace(/\r?\n[ \t]/g, '');
+      const calNameMatch = unfolded.match(/X-WR-CALNAME(?:;[^:]*)?:(.*)/);
+      const defaultCalCourse = calNameMatch
+        ? cleanSchoologyCourseName(calNameMatch[1].trim())
+        : null;
       const blocks = unfolded.split('BEGIN:VEVENT');
       const parsedTasks = [];
       const parsedEvents = [];
@@ -1280,11 +1292,9 @@
         const summaryMatch = block.match(/SUMMARY(?:;[^:]*)?:(.*)/);
         const dtStartMatch = block.match(/DTSTART(?:;[^:]*)?:(\d{8})(?:T(\d{4}))?/);
         const descMatch = block.match(/DESCRIPTION(?:;[^:]*)?:(.*)/);
-        const catMatch = block.match(/CATEGORIES(?:;[^:]*)?:(.*)/);
 
         if (summaryMatch && dtStartMatch) {
           const rawSummary = summaryMatch[1].trim().replace(/\\,/g, ',').replace(/\\;/g, ';');
-          const rawCategories = catMatch ? catMatch[1].trim().replace(/\\,/g, ',') : '';
           const rawDate = dtStartMatch[1];
           const rawTime = dtStartMatch[2];
           const formattedDate = `${rawDate.slice(0, 4)}-${rawDate.slice(4, 6)}-${rawDate.slice(6, 8)}`;
@@ -1292,7 +1302,7 @@
             ? descMatch[1].trim().replace(/\\n/g, ' ').replace(/\\,/g, ',').slice(0, 180)
             : 'Synced from Schoology iCal feed';
 
-          const { rawCourseName, cleanTitle } = extractSchoologyCourse(rawSummary, rawCategories, rawDesc);
+          const { rawCourseName, cleanTitle } = extractSchoologyCourse(rawSummary, rawDesc, defaultCalCourse);
           const courseId = registerCourse(rawCourseName);
 
           let formattedTime = 'All Day / Schoology';
