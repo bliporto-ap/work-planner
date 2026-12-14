@@ -716,16 +716,16 @@
         .trim();
     }
 
-    function extractSchoologyCourse(summary, categories = '') {
+    function extractSchoologyCourse(summary, categories = '', description = '') {
       if (categories && categories.trim()) {
         const catName = cleanSchoologyCourseName(categories.split(',')[0].trim());
-        if (catName) return { courseName: catName, cleanTitle: summary };
+        if (catName) return { rawCourseName: catName, cleanTitle: summary };
       }
       // Pattern 1: "[AP Biology - Sec 2] Lab Report Due"
       const bracketMatch = summary.match(/^\[([^\]]+)\]\s*(.+)$/);
       if (bracketMatch) {
         return {
-          courseName: cleanSchoologyCourseName(bracketMatch[1]),
+          rawCourseName: cleanSchoologyCourseName(bracketMatch[1]),
           cleanTitle: bracketMatch[2].trim(),
         };
       }
@@ -733,11 +733,19 @@
       const colonMatch = summary.match(/^([^:]{2,50}):\s+(.+)$/);
       if (colonMatch && !/^(due|reminder|hw|homework|quiz|test|exam|project|essay|lab)$/i.test(colonMatch[1].trim())) {
         return {
-          courseName: cleanSchoologyCourseName(colonMatch[1]),
+          rawCourseName: cleanSchoologyCourseName(colonMatch[1]),
           cleanTitle: colonMatch[2].trim(),
         };
       }
-      return { courseName: null, cleanTitle: summary };
+      // Pattern 3: DESCRIPTION contains "Course: <Name>"
+      const descCourseMatch = description.match(/(?:^|\n|\s)Course:\s*([^\n\r;]+)/i);
+      if (descCourseMatch) {
+        return {
+          rawCourseName: cleanSchoologyCourseName(descCourseMatch[1]),
+          cleanTitle: summary,
+        };
+      }
+      return { rawCourseName: null, cleanTitle: summary };
     }
 
     const getDefaultChunkRationale = (phase) => {
@@ -1277,15 +1285,15 @@
         if (summaryMatch && dtStartMatch) {
           const rawSummary = summaryMatch[1].trim().replace(/\\,/g, ',').replace(/\\;/g, ';');
           const rawCategories = catMatch ? catMatch[1].trim().replace(/\\,/g, ',') : '';
-          const { courseName, cleanTitle } = extractSchoologyCourse(rawSummary, rawCategories);
-          const courseId = registerCourse(courseName);
-
           const rawDate = dtStartMatch[1];
           const rawTime = dtStartMatch[2];
           const formattedDate = `${rawDate.slice(0, 4)}-${rawDate.slice(4, 6)}-${rawDate.slice(6, 8)}`;
           const rawDesc = descMatch
             ? descMatch[1].trim().replace(/\\n/g, ' ').replace(/\\,/g, ',').slice(0, 180)
             : 'Synced from Schoology iCal feed';
+
+          const { rawCourseName, cleanTitle } = extractSchoologyCourse(rawSummary, rawCategories, rawDesc);
+          const courseId = registerCourse(rawCourseName);
 
           let formattedTime = 'All Day / Schoology';
           if (rawTime) {
@@ -1303,6 +1311,7 @@
               id: `ics-task-${Date.now()}-${idx}`,
               title: cleanTitle || rawSummary,
               courseId,
+              rawCourseName,
               source: 'schoology',
               type: isTestOrStudy ? 'assessment' : 'homework',
               dueDate: formattedDate,
@@ -1322,6 +1331,7 @@
               time: formattedTime,
               source: 'schoology',
               courseId,
+              rawCourseName,
             });
           }
         }
@@ -1653,6 +1663,47 @@
       const [tasks, setTasks] = useState(saved?.tasks || INITIAL_ITEMS);
       const [events, setEvents] = useState(saved?.events || INITIAL_EVENTS);
       const [courses, setCourses] = useState(saved?.courses || DEFAULT_COURSES);
+      const [schoologyCourseMap, setSchoologyCourseMap] = useState(saved?.schoologyCourseMap || {});
+      const [newCustomCourseName, setNewCustomCourseName] = useState('');
+
+      const handleAddOrRenameCourse = (customName, rawSchoologyKey = null) => {
+        const trimmed = customName.trim();
+        if (!trimmed) return;
+
+        let targetCourse = courses.find(
+          (c) => c.name.toLowerCase() === trimmed.toLowerCase()
+        );
+
+        if (!targetCourse) {
+          const newId = 'custom-' + trimmed.toLowerCase().replace(/[^a-z0-9]+/g, '-') + '-' + Date.now().toString(36);
+          const style = COURSE_PALETTE[courses.length % COURSE_PALETTE.length];
+          targetCourse = {
+            id: newId,
+            name: trimmed,
+            color: style.color,
+            dot: style.dot,
+          };
+          setCourses((prev) => {
+            const otherIdx = prev.findIndex((c) => c.id === 'other');
+            if (otherIdx >= 0) {
+              const copy = [...prev];
+              copy.splice(otherIdx, 0, targetCourse);
+              return copy;
+            }
+            return [...prev, targetCourse];
+          });
+        }
+
+        if (rawSchoologyKey) {
+          setSchoologyCourseMap((prev) => ({ ...prev, [rawSchoologyKey]: targetCourse.id }));
+          setTasks((prev) =>
+            prev.map((t) => (t.rawCourseName === rawSchoologyKey ? { ...t, courseId: targetCourse.id } : t))
+          );
+          setEvents((prev) =>
+            prev.map((ev) => (ev.rawCourseName === rawSchoologyKey ? { ...ev, courseId: targetCourse.id } : ev))
+          );
+        }
+      };
       const [viewMode, setViewMode] = useState('basic');
       const [dashboardMinimized, setDashboardMinimized] = useState(false);
       const [selectedCourse, setSelectedCourse] = useState('all');
@@ -1843,6 +1894,7 @@
             tasks,
             events,
             courses,
+            schoologyCourseMap,
             viewMode,
             expandedTaskIds,
             syncStatus,
@@ -1856,7 +1908,7 @@
           })
         );
         setSaveIndicator(ok ? 'Saved on device' : 'Session active');
-      }, [tasks, events, courses, viewMode, expandedTaskIds, syncStatus, icsUrl, language, defaultChunkingEnabled, autoChunkMinDays, autoSyncNewDay, lastAutoSyncDate]);
+      }, [tasks, events, courses, schoologyCourseMap, viewMode, expandedTaskIds, syncStatus, icsUrl, language, defaultChunkingEnabled, autoChunkMinDays, autoSyncNewDay, lastAutoSyncDate]);
 
       // Focus Timer Countdown Interval
       useEffect(() => {
@@ -2366,12 +2418,13 @@
           setTasks(INITIAL_ITEMS);
           setEvents(INITIAL_EVENTS);
           setCourses(DEFAULT_COURSES);
+          setSchoologyCourseMap({});
           setSyncStatus('Reset to sample data');
         }
       };
 
       const ingestICSText = (text, sourceLabel = 'Schoology feed') => {
-        const { parsedTasks, parsedEvents, parsedCourses } = parseICSContent(text);
+        const { parsedTasks, parsedEvents } = parseICSContent(text);
         if (parsedTasks.length === 0 && parsedEvents.length === 0) {
           setSyncFeedback({
             type: 'error',
@@ -2380,21 +2433,73 @@
           return false;
         }
 
-        if (parsedCourses && parsedCourses.length > 0) {
-          setCourses((prev) => {
-            const hasOnlyDefaults = prev.every((c) => DEFAULT_COURSES.some((d) => d.id === c.id));
-            const base = hasOnlyDefaults ? [] : prev.filter((c) => c.id !== 'other');
-            const mergedMap = new Map(base.map((c) => [c.id, c]));
-            parsedCourses.forEach((c) => {
-              if (!mergedMap.has(c.id)) mergedMap.set(c.id, c);
-            });
-            const generalCourse = DEFAULT_COURSES.find((d) => d.id === 'other');
-            return [...Array.from(mergedMap.values()), generalCourse];
-          });
+        const hasOnlyDefaults = courses.every((c) => DEFAULT_COURSES.some((d) => d.id === c.id));
+        const workingCourses = hasOnlyDefaults ? [] : [...courses];
+        if (!workingCourses.some((c) => c.id === 'other')) {
+          const generalCourse = DEFAULT_COURSES.find((d) => d.id === 'other');
+          if (generalCourse) workingCourses.push(generalCourse);
         }
 
+        const updatedMap = { ...schoologyCourseMap };
+        let mapChanged = false;
+        let coursesChanged = hasOnlyDefaults && (parsedTasks.some((t) => t.rawCourseName) || parsedEvents.some((ev) => ev.rawCourseName));
+
+        const resolveCourseOneTime = (rawCourseName) => {
+          if (!rawCourseName) return 'other';
+          const key = rawCourseName.trim();
+
+          // 1. Reuse existing one-time mapping
+          if (updatedMap[key] && workingCourses.some((c) => c.id === updatedMap[key])) {
+            return updatedMap[key];
+          }
+
+          // 2. Match existing course by name (case-insensitive)
+          const existingMatch = workingCourses.find(
+            (c) => c.name.toLowerCase() === key.toLowerCase()
+          );
+          if (existingMatch) {
+            updatedMap[key] = existingMatch.id;
+            mapChanged = true;
+            return existingMatch.id;
+          }
+
+          // 3. First-time course discovery: create pill & lock in mapping
+          const newId = 'sch-' + key.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+          const style = COURSE_PALETTE[workingCourses.length % COURSE_PALETTE.length];
+          const newCourseObj = {
+            id: newId,
+            name: key,
+            color: style.color,
+            dot: style.dot,
+          };
+
+          const otherIdx = workingCourses.findIndex((c) => c.id === 'other');
+          if (otherIdx >= 0) {
+            workingCourses.splice(otherIdx, 0, newCourseObj);
+          } else {
+            workingCourses.push(newCourseObj);
+          }
+
+          updatedMap[key] = newId;
+          coursesChanged = true;
+          mapChanged = true;
+          return newId;
+        };
+
+        const mappedTasks = parsedTasks.map((t) => ({
+          ...t,
+          courseId: resolveCourseOneTime(t.rawCourseName),
+        }));
+        const mappedEvents = parsedEvents.map((ev) => ({
+          ...ev,
+          courseId: resolveCourseOneTime(ev.rawCourseName),
+        }));
+
+        if (coursesChanged) setCourses(workingCourses);
+        if (mapChanged) setSchoologyCourseMap(updatedMap);
+
         const existingTaskKeys = new Set(tasks.map((t) => `${t.title}__${t.dueDate}`));
-        const newTasks = parsedTasks
+        const newTasks = mappedTasks
           .filter((t) => !existingTaskKeys.has(`${t.title}__${t.dueDate}`))
           .map((t) => ({
             ...t,
@@ -2404,7 +2509,7 @@
           }));
 
         const existingEventKeys = new Set(events.map((ev) => `${ev.title}__${ev.date}`));
-        const newEvents = parsedEvents.filter((ev) => !existingEventKeys.has(`${ev.title}__${ev.date}`));
+        const newEvents = mappedEvents.filter((ev) => !existingEventKeys.has(`${ev.title}__${ev.date}`));
 
         if (newTasks.length > 0) setTasks((prev) => [...newTasks, ...prev]);
         if (newEvents.length > 0) setEvents((prev) => [...newEvents, ...prev]);
@@ -2428,6 +2533,7 @@
         setSyncFeedback(null);
 
         const candidates = [
+          `https://script.google.com/macros/s/AKfycbxVeGk-_BcI3JFyq7lyeDZkuRi_XzuJZXH5ufAzLPOMA54wTTAqi84Nrf1t5M5wLhbV/exec?url=${encodeURIComponent(cleaned)}`,
           cleaned,
           `https://cors.x2u.in/${cleaned}`,
           `https://api.allorigins.win/raw?url=${encodeURIComponent(cleaned)}`,
@@ -5131,6 +5237,112 @@
                   >
                     <Icon name="RefreshCw" className="w-3.5 h-3.5 text-[#C5B358]" /> Open Schoology Sync & Export
                   </button>
+
+                  {/* Add Custom Class / Label (for courses not yet in the .ics feed) */}
+                  <div className="pt-2 border-t border-sky-200/80 space-y-1.5">
+                    <div className="font-bold text-[#1f3657] text-[11px]">
+                      My Classes & Custom Labels
+                    </div>
+                    <p className="text-[10px] text-slate-500">
+                      Add classes missing from your Schoology feed or create custom labels to map synced courses to.
+                    </p>
+                    <div className="flex gap-1.5">
+                      <input
+                        type="text"
+                        value={newCustomCourseName}
+                        onChange={(e) => setNewCustomCourseName(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleAddOrRenameCourse(newCustomCourseName);
+                            setNewCustomCourseName('');
+                          }
+                        }}
+                        placeholder="e.g., AP Chemistry, Band, Study Hall..."
+                        className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-[11px]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleAddOrRenameCourse(newCustomCourseName);
+                          setNewCustomCourseName('');
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-[#1f3657] text-white font-bold text-[11px] hover:bg-[#15253e]"
+                      >
+                        + Add Label
+                      </button>
+                    </div>
+
+                    {/* Rename existing class pills inline */}
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      {courses.filter((c) => c.id !== 'other').map((c) => (
+                        <span
+                          key={c.id}
+                          className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border ${c.color}`}
+                        >
+                          {c.name}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const renamed = window.prompt('Enter custom label for this class:', c.name);
+                              if (renamed && renamed.trim()) {
+                                setCourses((prev) =>
+                                  prev.map((item) => (item.id === c.id ? { ...item, name: renamed.trim() } : item))
+                                );
+                              }
+                            }}
+                            className="hover:opacity-75 underline ml-0.5"
+                            title="Rename label"
+                          >
+                            ✎
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+
+                  {Object.keys(schoologyCourseMap).length > 0 && (
+                    <div className="pt-2 border-t border-sky-200/80 space-y-1.5">
+                      <div className="font-bold text-[#1f3657] text-[11px]">
+                        Mapped Schoology Courses (Saved One-Time Setup)
+                      </div>
+                      <p className="text-[10px] text-slate-500">
+                        Automatically detected from your Schoology feed and remembered for future syncs.
+                      </p>
+                      <div className="space-y-1.5 max-h-40 overflow-y-auto pr-0.5">
+                        {Object.entries(schoologyCourseMap).map(([rawName, mappedId]) => (
+                          <div
+                            key={rawName}
+                            className="flex items-center justify-between gap-2 bg-white px-2.5 py-1.5 rounded-lg border border-sky-200/80"
+                          >
+                            <span className="font-semibold text-slate-700 truncate text-[11px]" title={rawName}>
+                              {rawName}
+                            </span>
+                            <select
+                              value={mappedId}
+                              onChange={(e) => {
+                                const nextId = e.target.value;
+                                setSchoologyCourseMap((prev) => ({ ...prev, [rawName]: nextId }));
+                                setTasks((prev) =>
+                                  prev.map((t) => (t.rawCourseName === rawName ? { ...t, courseId: nextId } : t))
+                                );
+                                setEvents((prev) =>
+                                  prev.map((ev) => (ev.rawCourseName === rawName ? { ...ev, courseId: nextId } : ev))
+                                );
+                              }}
+                              className="px-2 py-1 rounded-md border border-slate-300 bg-white text-[11px] font-bold text-[#1f3657]"
+                            >
+                              {courses.map((c) => (
+                                <option key={c.id} value={c.id}>
+                                  {c.name}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 {/* Chunking Preference Section */}
