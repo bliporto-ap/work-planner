@@ -568,7 +568,7 @@
       },
     };
 
-    const STORAGE_KEY = 'focusflow_planner_v3_data';
+    const STORAGE_KEY = 'focusflow_planner_v4_data';
 
     // Safe storage wrapper for Managed iPads (handles MDM / Private Browsing SecurityError)
     const safeStorage = {
@@ -690,91 +690,101 @@
     };
 
     const DEFAULT_COURSES = [
-      { id: 'eng', name: 'English 10', color: 'bg-purple-100 text-purple-800 border-purple-200', dot: 'bg-purple-500' },
-      { id: 'bio', name: 'AP Biology', color: 'bg-emerald-100 text-emerald-800 border-emerald-200', dot: 'bg-emerald-500' },
-      { id: 'alg', name: 'Algebra II', color: 'bg-blue-100 text-blue-800 border-blue-200', dot: 'bg-blue-500' },
-      { id: 'hist', name: 'US History', color: 'bg-amber-100 text-amber-800 border-amber-200', dot: 'bg-amber-500' },
-      { id: 'span', name: 'Spanish III', color: 'bg-rose-100 text-rose-800 border-rose-200', dot: 'bg-rose-500' },
+      { id: 'eng', name: 'English', color: 'bg-purple-100 text-purple-800 border-purple-200', dot: 'bg-purple-500' },
+      { id: 'math', name: 'Math', color: 'bg-blue-100 text-blue-800 border-blue-200', dot: 'bg-blue-500' },
+      { id: 'sci', name: 'Science', color: 'bg-emerald-100 text-emerald-800 border-emerald-200', dot: 'bg-emerald-500' },
+      { id: 'soc', name: 'Social Sciences', color: 'bg-amber-100 text-amber-800 border-amber-200', dot: 'bg-amber-500' },
+      { id: 'lang', name: 'World Language', color: 'bg-rose-100 text-rose-800 border-rose-200', dot: 'bg-rose-500' },
+      { id: 'arts', name: 'Performing Arts', color: 'bg-indigo-100 text-indigo-800 border-indigo-200', dot: 'bg-indigo-500' },
+      { id: 'art', name: 'Art', color: 'bg-pink-100 text-pink-800 border-pink-200', dot: 'bg-pink-500' },
       { id: 'other', name: 'General / Advisory', color: 'bg-slate-100 text-slate-800 border-slate-200', dot: 'bg-slate-500' },
     ];
 
     const COURSE_PALETTE = [
       { color: 'bg-purple-100 text-purple-800 border-purple-200', dot: 'bg-purple-500' },
-      { color: 'bg-emerald-100 text-emerald-800 border-emerald-200', dot: 'bg-emerald-500' },
       { color: 'bg-blue-100 text-blue-800 border-blue-200', dot: 'bg-blue-500' },
+      { color: 'bg-emerald-100 text-emerald-800 border-emerald-200', dot: 'bg-emerald-500' },
       { color: 'bg-amber-100 text-amber-800 border-amber-200', dot: 'bg-amber-500' },
       { color: 'bg-rose-100 text-rose-800 border-rose-200', dot: 'bg-rose-500' },
-      { color: 'bg-cyan-100 text-cyan-800 border-cyan-200', dot: 'bg-cyan-500' },
       { color: 'bg-indigo-100 text-indigo-800 border-indigo-200', dot: 'bg-indigo-500' },
+      { color: 'bg-pink-100 text-pink-800 border-pink-200', dot: 'bg-pink-500' },
       { color: 'bg-teal-100 text-teal-800 border-teal-200', dot: 'bg-teal-500' },
     ];
 
     function cleanSchoologyCourseName(rawName) {
       if (!rawName) return '';
       return rawName
-        // Remove trailing parenthetical section/year info e.g. "(Section 1)" or "(2025-2026)"
         .replace(/\s*\([^)]*(Sec|Section|Per|Period|Block|Hr|Hour|Term|Quarter|Semester|202\d)[^)]*\)\s*$/i, '')
-        // Remove trailing section/period/block markers after colon, dash, or space
         .replace(/\s*[-:|–—]?\s*\b(Sec(tion)?|Per(iod)?|Block|Hr|Hour|Room|Rm)\s*[-:#]?\s*[a-z0-9-]+\b.*$/i, '')
-        // Remove standard course codes like "HIST-201" or "ENG101"
         .replace(/\b[A-Z]{2,5}[-_]?\d{3,4}[A-Z]?\b/g, '')
-        // Clean up leftover trailing punctuation or whitespace
         .replace(/[:\-|–—]+$/, '')
         .replace(/\s+/g, ' ')
         .trim();
     }
 
+    function inferGenericSubject(summary = '', description = '', categories = '') {
+      const text = `${summary} ${description} ${categories}`.toLowerCase();
+
+      // 1. World Language (French, Spanish, Latin, etc.)
+      if (
+        /\b(dûs|dues|interro|vocab|vocabulaire|maigret|allez,?\s*viens|quant à moi|imp|pc|pqp|imparfait|passé composé|plus-que-parfait|pronoms|conjuguemos|oral|écoute|manuel|étudiez|lisez|faites|exo|exos|billet de sortie|la voiture|la gastronomie|french|spanish|latin|german|mandarin|chinese|espanol|le \d+\/\d+)\b/i.test(text)
+      ) {
+        return { courseId: 'lang', courseName: 'World Language' };
+      }
+
+      // 2. Math (Precalculus, Algebra, Geometry, Calculus, Stats)
+      if (
+        /\b(desmos|aleks|unit circle|trig|trigonometry|right triangle|radian|radians|piecewise|function|functions|parent functions|transformations|arc length|sector area|qq#|cmr|check in|ga #|algebra|geometry|calculus|equation|equations|quadratic|polynomial|graphing|math|statistics)\b/i.test(text)
+      ) {
+        return { courseId: 'math', courseName: 'Math' };
+      }
+
+      // 3. Science (Biology, Chemistry, Physics, Labs)
+      if (
+        /\b(pogil|enzyme|enzymes|osmosis|diffusion|atp|protein|proteins|agar|gibbs|free energy|feedback mechanisms|cell signalling|scientific method|standard deviation|green packet|pink packet|blue packet|ch\.?\s*(4|5|6|32)\b|biology|chemistry|physics|hypothesis|cellular|photosynthesis|mitosis|genetics|ecology|lab|science)\b/i.test(text)
+      ) {
+        return { courseId: 'sci', courseName: 'Science' };
+      }
+
+      // 4. Social Sciences (US History, World History, Gov, Econ)
+      if (
+        /\b(ushistory\.org|gilded age|1920s|prohibition|great depression|triangle shirtwaist|new colossus|seeking empire|current events|big map project|history|dbq|primary source|amendment|constitution|civil war|revolution|government|economics|social studies)\b/i.test(text)
+      ) {
+        return { courseId: 'soc', courseName: 'Social Sciences' };
+      }
+
+      // 5. English (Literature, Writing, Reading)
+      if (
+        /\b(gatsby|thoreau|walden|transcendentalism|summer reading|synthesis essay|logical fallacies|e\.b\. white|independent reading|summer article annotations|english|macbeth|shakespeare|novel|poem|poetry|literary|rhetorical|thesis|mla)\b/i.test(text)
+      ) {
+        return { courseId: 'eng', courseName: 'English' };
+      }
+
+      // 6. Performing Arts (Choir, Band, Orchestra, Theater)
+      if (
+        /\b(tuimbe|esto les digo|ding-a|tuning assessment|concert|central district|habits of work|tri-m|solfege|repertoire|choir|band|orchestra|singing|pitch|theater|drama|music|performing arts)\b/i.test(text)
+      ) {
+        return { courseId: 'arts', courseName: 'Performing Arts' };
+      }
+
+      // 7. Art (Visual Arts, Studio, Design)
+      if (
+        /\b(sketchbook|ceramics|sculpture|drawing|painting|studio art|photography|graphic design|canvas|color wheel|art)\b/i.test(text)
+      ) {
+        return { courseId: 'art', courseName: 'Art' };
+      }
+
+      // 8. Fallback
+      return { courseId: 'other', courseName: 'General / Advisory' };
+    }
+
     function extractSchoologyCourse(summary, categories = '', description = '') {
-      let cleanTitle = summary;
-      let rawCourseName = null;
-
-      // Pattern 1: Trailing parentheses e.g. "Assignment Title (Course Name: Section 1)" or "Assignment Title (Course Name)"
-      const parenMatch = summary.match(/^(.*?)\s*\(([^()]+)\)\s*$/);
-      if (parenMatch && parenMatch[1].trim().length > 0) {
-        cleanTitle = parenMatch[1].trim();
-        const insideParen = parenMatch[2].split(':')[0].trim();
-        rawCourseName = cleanSchoologyCourseName(insideParen);
-      }
-
-      // Pattern 2: Leading brackets e.g. "[AP Biology - Sec 2] Lab Report Due"
-      if (!rawCourseName) {
-        const bracketMatch = summary.match(/^\[([^\]]+)\]\s*(.+)$/);
-        if (bracketMatch) {
-          rawCourseName = cleanSchoologyCourseName(bracketMatch[1].split(':')[0]);
-          cleanTitle = bracketMatch[2].trim();
-        }
-      }
-
-      // Pattern 3: Prefix with colon e.g. "Course Name - Section 1: Assignment Title" or "Algebra II: Chapter 4 Quiz"
-      if (!rawCourseName) {
-        const colonMatch = summary.match(/^([^:]{2,65}):\s+(.+)$/);
-        if (
-          colonMatch &&
-          !/^(due|reminder|hw|homework|quiz|test|exam|project|essay|lab|reading|unit|module|chapter|ch\.?)$/i.test(
-            colonMatch[1].trim()
-          )
-        ) {
-          const prefixBeforeSection = colonMatch[1].split(/\s+[-–—]\s+/)[0].trim();
-          rawCourseName = cleanSchoologyCourseName(prefixBeforeSection);
-          cleanTitle = colonMatch[2].trim();
-        }
-      }
-
-      // Pattern 4: CATEGORIES property in VEVENT
-      if (!rawCourseName && categories && categories.trim()) {
-        const catName = cleanSchoologyCourseName(categories.split(',')[0].trim());
-        if (catName) rawCourseName = catName;
-      }
-
-      // Pattern 5: DESCRIPTION contains "Course: <Name>" or "Class: <Name>"
-      if (!rawCourseName && description) {
-        const descCourseMatch = description.match(/(?:^|\n|\s)(?:Course|Class)\s*:\s*([^\n\r;]+)/i);
-        if (descCourseMatch) {
-          rawCourseName = cleanSchoologyCourseName(descCourseMatch[1]);
-        }
-      }
-
-      return { rawCourseName: rawCourseName || null, cleanTitle };
+      const inferred = inferGenericSubject(summary, description, categories);
+      return {
+        rawCourseName: inferred.courseName,
+        inferredCourseId: inferred.courseId,
+        cleanTitle: summary.trim(),
+      };
     }
 
     const getDefaultChunkRationale = (phase) => {
@@ -798,24 +808,24 @@
       const daysUntil = Math.max(1, getDaysUntil(dueDate));
       const cleanTitle = (title || 'Assignment').trim();
       const lower = `${cleanTitle} ${notes || ''}`.toLowerCase();
-      const courseObj = DEFAULT_COURSES.find((c) => c.id === courseId) || DEFAULT_COURSES[5];
+      const courseObj = DEFAULT_COURSES.find((c) => c.id === courseId) || DEFAULT_COURSES[7];
       const subjectName = courseObj.name;
 
       // Detect specific subject/domain from courseId OR keywords in title/notes
       const isMath =
-        courseId === 'alg' ||
+        courseId === 'math' ||
         /(algebra|geometry|calculus|math|equation|equations|quadratic|linear|polynomial|function|functions|problem|problems|worksheet|#\d+|solve|graphing|trigonometry|stats|statistics)/.test(lower);
       const isScience =
-        courseId === 'bio' ||
+        courseId === 'sci' ||
         /(bio|biology|chem|chemistry|physics|lab|experiment|hypothesis|cellular|respiration|photosynthesis|mitosis|genetics|ecology|data table|graph|cer|claim)/.test(lower);
       const isEnglish =
         courseId === 'eng' ||
         /(english|macbeth|shakespeare|novel|chapter|poem|poetry|literary|rhetorical|essay|thesis|quote|quotes|mla|character|theme|book|reading|paragraph)/.test(lower);
       const isHistory =
-        courseId === 'hist' ||
+        courseId === 'soc' ||
         /(history|dbq|primary source|document|amendment|constitution|war|reconstruction|civil|revolution|gov|government|econ|chapter \d+|timeline|source analysis)/.test(lower);
       const isSpanish =
-        courseId === 'span' ||
+        courseId === 'lang' ||
         /(spanish|french|latin|preterite|imperfect|conjugat|vocab|vocabulary|tense|subjun|dialogue|translate|translation|espanol)/.test(lower);
 
       // Extract specific details from the title (like problem numbers, chapter numbers, or core topic)
@@ -1157,7 +1167,7 @@
       {
         id: 'task-overdue-1',
         title: 'US History: Chapter 13 Guided Reading Questions',
-        courseId: 'hist',
+        courseId: 'soc',
         source: 'schoology',
         type: 'homework',
         dueDate: getOffsetDateStr(-2),
@@ -1166,15 +1176,12 @@
         requiresSubmission: true,
         submitted: false,
         notes: 'Overdue from 2 days ago • Turn in on Schoology for partial/late credit.',
-        chunks: [
-          { id: 'co-1', title: 'Easy Start (2 min): Open Chapter 13 PDF & read questions 1–4', phase: 'Initiation', targetDate: getOffsetDateStr(0), estMinutes: 5, completed: false, rationale: 'Opening the reading and previewing the first 4 questions breaks avoidance on overdue work.' },
-          { id: 'co-2', title: 'Complete questions 1–8 and submit to Schoology', phase: 'Completion', targetDate: getOffsetDateStr(0), estMinutes: 15, completed: false, rationale: 'Completing all 8 questions in a single 15-minute block lets you turn it in right away for credit.' },
-        ],
+        chunks: [],
       },
       {
         id: 'task-1',
         title: 'Algebra II: Finish Problems #12–20 from Class Worksheet',
-        courseId: 'alg',
+        courseId: 'math',
         source: 'manual',
         type: 'unfinished_classwork',
         dueDate: getOffsetDateStr(1),
@@ -1183,11 +1190,7 @@
         requiresSubmission: true,
         submitted: false,
         notes: 'Did #1–11 in 4th period. Need to finish the back page tonight & hand in tomorrow.',
-        chunks: [
-          { id: 'c1-1', title: 'Easy Start (2 min): Take out worksheet & copy formula from #11', phase: 'Initiation', targetDate: getOffsetDateStr(0), estMinutes: 5, completed: true, rationale: 'Using problem #11 as a worked example primes your memory before tackling new problems.' },
-          { id: 'c1-2', title: 'Complete problems #12–16', phase: 'Benchmark 1', targetDate: getOffsetDateStr(0), estMinutes: 10, completed: false, rationale: 'Grouping 5 problems at a time keeps focus sharp without mental fatigue.' },
-          { id: 'c1-3', title: 'Complete problems #17–20 & put folder in backpack', phase: 'Completion', targetDate: getOffsetDateStr(0), estMinutes: 10, completed: false, rationale: 'Finishing the final 4 problems and immediately packing your folder prevents forgetting it tomorrow.' },
-        ],
+        chunks: [],
       },
       {
         id: 'task-2',
@@ -1201,17 +1204,12 @@
         requiresSubmission: true,
         submitted: false,
         notes: 'Imported from Schoology • 750 words, MLA format, 3 textual quotes required.',
-        chunks: [
-          { id: 'c2-1', title: 'Easy Start (3 min): Open Google Doc & write working title + quote #1', phase: 'Initiation', targetDate: getOffsetDateStr(0), estMinutes: 5, completed: true, rationale: 'Getting one quote onto the page eliminates blank-page anxiety in under 3 minutes.' },
-          { id: 'c2-2', title: 'Benchmark 1: Complete outline & find remaining 2 quotes', phase: 'Benchmark 1', targetDate: getOffsetDateStr(1), estMinutes: 25, completed: false, rationale: 'Gathering evidence before drafting keeps you from stopping mid-paragraph to hunt through the text.' },
-          { id: 'c2-3', title: 'Benchmark 2: Draft intro + 3 body paragraphs', phase: 'Benchmark 2', targetDate: getOffsetDateStr(2), estMinutes: 40, completed: false, rationale: 'Separating drafting from editing allows faster writing flow and clearer argument building.' },
-          { id: 'c2-4', title: 'Final Polish: Conclusion & Works Cited check', phase: 'Final Polish', targetDate: getOffsetDateStr(3), estMinutes: 20, completed: false, rationale: 'Dedicated time for conclusion, MLA citations, and proofreading catches easy-to-miss rubric points.' },
-        ],
+        chunks: [],
       },
       {
         id: 'task-3',
         title: 'Cellular Respiration Lab Questions & Graph',
-        courseId: 'bio',
+        courseId: 'sci',
         source: 'schoology',
         type: 'homework',
         dueDate: getOffsetDateStr(2),
@@ -1220,16 +1218,12 @@
         requiresSubmission: true,
         submitted: false,
         notes: 'Imported from Schoology • Use lab group data table posted in Resources.',
-        chunks: [
-          { id: 'c3-1', title: 'Easy Start (2 min): Download lab data sheet from Schoology', phase: 'Initiation', targetDate: getOffsetDateStr(0), estMinutes: 5, completed: false, rationale: 'Having the data file downloaded and open removes friction when you sit down to graph.' },
-          { id: 'c3-2', title: 'Benchmark 1: Plot CO2 vs. Time graph', phase: 'Benchmark 1', targetDate: getOffsetDateStr(1), estMinutes: 15, completed: false, rationale: 'Visualizing the data trend first makes answering the analysis questions much easier.' },
-          { id: 'c3-3', title: 'Final Polish: Answer analysis questions #1–5', phase: 'Final Polish', targetDate: getOffsetDateStr(1), estMinutes: 20, completed: false, rationale: 'Uses your completed graph as direct evidence for each written response.' },
-        ],
+        chunks: [],
       },
       {
         id: 'task-4',
         title: 'Unit 4 Reconstruction Quiz (Study Prep)',
-        courseId: 'hist',
+        courseId: 'soc',
         source: 'schoology',
         type: 'assessment',
         dueDate: getOffsetDateStr(5),
@@ -1245,7 +1239,7 @@
 
     const INITIAL_EVENTS = [
       { id: 'ev-1', title: 'Early Dismissal (PD Day)', date: getOffsetDateStr(2), time: '12:30 PM', source: 'schoology', courseId: 'other' },
-      { id: 'ev-2', title: 'AP Bio After-School Lab Help', date: getOffsetDateStr(1), time: '3:15 PM', source: 'schoology', courseId: 'bio' },
+      { id: 'ev-2', title: 'AP Bio After-School Lab Help', date: getOffsetDateStr(1), time: '3:15 PM', source: 'schoology', courseId: 'sci' },
       { id: 'ev-3', title: 'Varsity Soccer Practice', date: getOffsetDateStr(0), time: '4:00 PM', source: 'manual', courseId: 'other' },
     ];
 
@@ -1253,7 +1247,7 @@
       {
         id: `sch-${Date.now()}-1`,
         title: 'Spanish III: Preterite vs. Imperfect Practice Quiz',
-        courseId: 'span',
+        courseId: 'lang',
         source: 'schoology',
         type: 'homework',
         dueDate: getOffsetDateStr(2),
@@ -1268,7 +1262,7 @@
       {
         id: `sch-${Date.now()}-2`,
         title: 'US History: Primary Source Document Analysis',
-        courseId: 'hist',
+        courseId: 'soc',
         source: 'schoology',
         type: 'homework',
         dueDate: getOffsetDateStr(3),
@@ -1306,17 +1300,14 @@
 
       const registerCourse = (courseName) => {
         if (!courseName) return 'other';
-        const slug = 'sch-' + courseName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-        if (!discoveredCoursesMap.has(slug)) {
-          const style = COURSE_PALETTE[discoveredCoursesMap.size % COURSE_PALETTE.length];
-          discoveredCoursesMap.set(slug, {
-            id: slug,
-            name: courseName,
-            color: style.color,
-            dot: style.dot,
-          });
+        const match = DEFAULT_COURSES.find((c) => c.name.toLowerCase() === courseName.trim().toLowerCase());
+        if (match) {
+          if (!discoveredCoursesMap.has(match.id)) {
+            discoveredCoursesMap.set(match.id, match);
+          }
+          return match.id;
         }
-        return slug;
+        return 'other';
       };
 
       blocks.slice(1).forEach((block, idx) => {
@@ -2045,7 +2036,7 @@
         setTimerState((prev) => ({ ...prev, active: false, completedBanner: false, taskId: null, chunkId: null }));
       };
 
-      const getCourse = (id) => courses.find((c) => c.id === id) || courses[courses.length - 1] || DEFAULT_COURSES[5];
+      const getCourse = (id) => courses.find((c) => c.id === id) || courses[courses.length - 1] || DEFAULT_COURSES[7];
 
       const stats = useMemo(() => {
         let totalChunks = 0;
@@ -2492,88 +2483,35 @@
           return false;
         }
 
-        const hasOnlyDefaults = courses.every((c) => DEFAULT_COURSES.some((d) => d.id === c.id));
-        const workingCourses = hasOnlyDefaults ? [] : [...courses];
-        if (!workingCourses.some((c) => c.id === 'other')) {
-          const generalCourse = DEFAULT_COURSES.find((d) => d.id === 'other');
-          if (generalCourse) workingCourses.push(generalCourse);
-        }
+        const workingCourses = [...DEFAULT_COURSES];
+        courses.forEach((c) => {
+          if (!workingCourses.some((w) => w.id === c.id)) {
+            workingCourses.push(c);
+          }
+        });
 
         const updatedMap = { ...schoologyCourseMap };
         let mapChanged = false;
-        let coursesChanged = hasOnlyDefaults && (parsedTasks.some((t) => t.rawCourseName) || parsedEvents.some((ev) => ev.rawCourseName));
+        let coursesChanged = true;
 
         const resolveCourseOneTime = (rawCourseName) => {
           if (!rawCourseName) return 'other';
           const key = rawCourseName.trim();
 
-          // 1. Reuse existing one-time mapping
           if (updatedMap[key] && workingCourses.some((c) => c.id === updatedMap[key])) {
             return updatedMap[key];
           }
 
-          // 2. Match existing course by normalized name, substring, or keyword overlap
-          const normalizedKey = cleanSchoologyCourseName(key).toLowerCase();
-          let existingMatch = workingCourses.find(
-            (c) =>
-              c.id !== 'other' &&
-              (c.name.toLowerCase() === key.toLowerCase() ||
-                cleanSchoologyCourseName(c.name).toLowerCase() === normalizedKey)
+          const genericMatch = workingCourses.find(
+            (c) => c.name.toLowerCase() === key.toLowerCase()
           );
-
-          if (!existingMatch && normalizedKey.length >= 3) {
-            existingMatch = workingCourses.find((c) => {
-              if (c.id === 'other') return false;
-              const existingNorm = cleanSchoologyCourseName(c.name).toLowerCase();
-              return (
-                existingNorm.length >= 3 &&
-                (existingNorm.includes(normalizedKey) || normalizedKey.includes(existingNorm))
-              );
-            });
-          }
-
-          if (!existingMatch && normalizedKey.length >= 3) {
-            const incomingWords = normalizedKey.split(/\s+/).filter((w) => w.length > 2);
-            let bestScore = 0;
-            workingCourses.forEach((c) => {
-              if (c.id === 'other') return;
-              const existingWords = cleanSchoologyCourseName(c.name).toLowerCase().split(/\s+/);
-              const overlap = incomingWords.filter((w) => existingWords.includes(w)).length;
-              if (overlap > bestScore) {
-                bestScore = overlap;
-                existingMatch = c;
-              }
-            });
-            if (bestScore < 1) existingMatch = null;
-          }
-
-          if (existingMatch) {
-            updatedMap[key] = existingMatch.id;
+          if (genericMatch) {
+            updatedMap[key] = genericMatch.id;
             mapChanged = true;
-            return existingMatch.id;
+            return genericMatch.id;
           }
 
-          // 3. First-time course discovery: create pill & lock in mapping
-          const newId = 'sch-' + key.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-          const style = COURSE_PALETTE[workingCourses.length % COURSE_PALETTE.length];
-          const newCourseObj = {
-            id: newId,
-            name: key,
-            color: style.color,
-            dot: style.dot,
-          };
-
-          const otherIdx = workingCourses.findIndex((c) => c.id === 'other');
-          if (otherIdx >= 0) {
-            workingCourses.splice(otherIdx, 0, newCourseObj);
-          } else {
-            workingCourses.push(newCourseObj);
-          }
-
-          updatedMap[key] = newId;
-          coursesChanged = true;
-          mapChanged = true;
-          return newId;
+          return 'other';
         };
 
         const mappedTasks = parsedTasks.map((t) => ({
