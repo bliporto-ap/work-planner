@@ -709,68 +709,119 @@
       { color: 'bg-teal-100 text-teal-800 border-teal-200', dot: 'bg-teal-500' },
     ];
 
+    const NON_COURSE_NOISE_REGEX = new RegExp(
+      [
+        // Dates & days of week ("Sept. 8", "Mon 9/12", "Wed classwork", "Friday HW")
+        '^(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)\\.?\\s*\\d{1,2}\\b',
+        '^\\d{1,2}[\\/\\-]\\d{1,2}([\\/\\-]\\d{2,4})?$',
+        '^(mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)(day)?\\b',
+        // Units, chapters, modules, weeks, agendas
+        '^(unit|module|mod|chapter|ch|lesson|week|wk|day|part|step|section|topic|bell\\s*ringer|warm\\s*up|agenda|notes?|classwork|homework|hw|review|test|quiz|exam|lab|project|essay|due|reminder)\\b',
+        // Assignment instructions / qualifiers ("yellow single sheet", "juniors and seniors only")
+        '\\b(single\\s+sheet|double\\s+sided|front\\s+and\\s+back|yellow|blue|pink|green|white|packet|handout|worksheet|only|optional|extra\\s+credit|graded|ungraded|makeup|make-up|retake|late|absent|period\\s*\\d+\\s*only|seniors\\s+only|juniors\\s+only|sophomores\\s+only|freshmen\\s+only)\\b',
+      ].join('|'),
+      'i'
+    );
+
+    const LIKELY_COURSE_REGEX = new RegExp(
+      [
+        '\\b(ap|ib|honors|hon|cp|college\\s+prep|accelerated|acc|intro|introduction|fundamentals|principles|foundations)\\b',
+        '\\b(english|eng|lit|literature|writing|composition|journalism|speech|drama|theater)\\b',
+        '\\b(math|algebra|alg|geometry|geom|precalc|pre-calculus|calculus|calc|statistics|stats|trigonometry|trig)\\b',
+        '\\b(biology|bio|chemistry|chem|physics|anatomy|physiology|environmental|earth\\s+science|astronomy|forensics|science)\\b',
+        '\\b(history|hist|us\\s+history|world\\s+history|euro|government|gov|civics|economics|econ|psychology|psych|sociology|geography)\\b',
+        '\\b(spanish|espanol|español|french|francais|français|latin|german|mandarin|chinese|italian|asl)\\b',
+        '\\b(art|ceramics|drawing|painting|band|chorus|choir|orchestra|music|tv|media|video|engineering|robotics|computer\\s+science|comp\\s+sci|coding|programming|business|accounting|marketing|health|pe|wellness|advisory)\\b',
+        // Course levels like "Algebra II", "English 10", "Spanish 3"
+        '\\b(I{1,3}|IV|V|9|10|11|12|[1-4])\\s*$',
+      ].join('|'),
+      'i'
+    );
+
     function cleanSchoologyCourseName(rawName) {
       if (!rawName) return '';
       return rawName
-        // Remove trailing parenthetical section/year info e.g. "(Section 1)" or "(2025-2026)"
         .replace(/\s*\([^)]*(Sec|Section|Per|Period|Block|Hr|Hour|Term|Quarter|Semester|202\d)[^)]*\)\s*$/i, '')
-        // Remove trailing section/period/block markers after colon, dash, or space
         .replace(/\s*[-:|–—]?\s*\b(Sec(tion)?|Per(iod)?|Block|Hr|Hour|Room|Rm)\s*[-:#]?\s*[a-z0-9-]+\b.*$/i, '')
-        // Remove standard course codes like "HIST-201" or "ENG101"
         .replace(/\b[A-Z]{2,5}[-_]?\d{3,4}[A-Z]?\b/g, '')
-        // Clean up leftover trailing punctuation or whitespace
         .replace(/[:\-|–—]+$/, '')
         .replace(/\s+/g, ' ')
         .trim();
+    }
+
+    function isValidSchoologyCourseName(candidate, hasExplicitSectionMarker = false) {
+      if (!candidate) return false;
+      const cleaned = candidate.trim();
+      if (cleaned.length < 3 || cleaned.length > 55) return false;
+      if (NON_COURSE_NOISE_REGEX.test(cleaned)) return false;
+      // Reject all-lowercase phrases like "la gastronomie" or "yellow single sheet" unless explicitly tagged as a section
+      if (!hasExplicitSectionMarker && cleaned === cleaned.toLowerCase()) return false;
+      // Trust explicit Schoology "Course: Section" formatting or recognizable subject/level patterns
+      return hasExplicitSectionMarker || LIKELY_COURSE_REGEX.test(cleaned);
     }
 
     function extractSchoologyCourse(summary, categories = '', description = '') {
       let cleanTitle = summary;
       let rawCourseName = null;
 
-      // Pattern 1: Trailing parentheses e.g. "Assignment Title (Course Name: Section 1)" or "Assignment Title (Course Name)"
-      const parenMatch = summary.match(/^(.*?)\s*\(([^()]+)\)\s*$/);
-      if (parenMatch && parenMatch[1].trim().length > 0) {
-        cleanTitle = parenMatch[1].trim();
-        const insideParen = parenMatch[2].split(':')[0].trim();
-        rawCourseName = cleanSchoologyCourseName(insideParen);
+      // Pattern 1: Explicit DESCRIPTION field ("Course: AP Biology" or "Class: US History")
+      if (description) {
+        const descCourseMatch = description.match(/(?:^|\n|\s)(?:Course|Class)\s*:\s*([^\n\r;]+)/i);
+        if (descCourseMatch) {
+          const candidate = cleanSchoologyCourseName(descCourseMatch[1]);
+          if (isValidSchoologyCourseName(candidate, true)) {
+            rawCourseName = candidate;
+          }
+        }
       }
 
-      // Pattern 2: Leading brackets e.g. "[AP Biology - Sec 2] Lab Report Due"
+      // Pattern 2: Trailing parentheses from Schoology e.g. "Lab Report (AP Biology: Section 2)"
+      // Only strip trailing parentheses from cleanTitle if they actually contain a valid course name
+      const parenMatch = summary.match(/^(.*?)\s*\(([^()]+)\)\s*$/);
+      if (parenMatch && parenMatch[1].trim().length > 0) {
+        const rawInside = parenMatch[2].trim();
+        const hasSectionColon = /:/.test(rawInside);
+        const insideParen = rawInside.split(':')[0].trim();
+        const candidate = cleanSchoologyCourseName(insideParen);
+
+        if (isValidSchoologyCourseName(candidate, hasSectionColon)) {
+          cleanTitle = parenMatch[1].trim();
+          if (!rawCourseName) rawCourseName = candidate;
+        }
+      }
+
+      // Pattern 3: Leading brackets e.g. "[AP Biology - Sec 2] Lab Report Due"
       if (!rawCourseName) {
         const bracketMatch = summary.match(/^\[([^\]]+)\]\s*(.+)$/);
         if (bracketMatch) {
-          rawCourseName = cleanSchoologyCourseName(bracketMatch[1].split(':')[0]);
-          cleanTitle = bracketMatch[2].trim();
+          const rawInside = bracketMatch[1].trim();
+          const hasSectionColon = /:/.test(rawInside);
+          const candidate = cleanSchoologyCourseName(rawInside.split(':')[0]);
+          if (isValidSchoologyCourseName(candidate, hasSectionColon)) {
+            rawCourseName = candidate;
+            cleanTitle = bracketMatch[2].trim();
+          }
         }
       }
 
-      // Pattern 3: Prefix with colon e.g. "Course Name - Section 1: Assignment Title" or "Algebra II: Chapter 4 Quiz"
+      // Pattern 4: Prefix with colon e.g. "Algebra II: Chapter 4 Quiz" (strictly validated)
       if (!rawCourseName) {
-        const colonMatch = summary.match(/^([^:]{2,65}):\s+(.+)$/);
-        if (
-          colonMatch &&
-          !/^(due|reminder|hw|homework|quiz|test|exam|project|essay|lab|reading|unit|module|chapter|ch\.?)$/i.test(
-            colonMatch[1].trim()
-          )
-        ) {
+        const colonMatch = summary.match(/^([^:]{3,50}):\s+(.+)$/);
+        if (colonMatch) {
           const prefixBeforeSection = colonMatch[1].split(/\s+[-–—]\s+/)[0].trim();
-          rawCourseName = cleanSchoologyCourseName(prefixBeforeSection);
-          cleanTitle = colonMatch[2].trim();
+          const candidate = cleanSchoologyCourseName(prefixBeforeSection);
+          if (isValidSchoologyCourseName(candidate, false)) {
+            rawCourseName = candidate;
+            cleanTitle = colonMatch[2].trim();
+          }
         }
       }
 
-      // Pattern 4: CATEGORIES property in VEVENT
+      // Pattern 5: CATEGORIES property in VEVENT
       if (!rawCourseName && categories && categories.trim()) {
-        const catName = cleanSchoologyCourseName(categories.split(',')[0].trim());
-        if (catName) rawCourseName = catName;
-      }
-
-      // Pattern 5: DESCRIPTION contains "Course: <Name>" or "Class: <Name>"
-      if (!rawCourseName && description) {
-        const descCourseMatch = description.match(/(?:^|\n|\s)(?:Course|Class)\s*:\s*([^\n\r;]+)/i);
-        if (descCourseMatch) {
-          rawCourseName = cleanSchoologyCourseName(descCourseMatch[1]);
+        const candidate = cleanSchoologyCourseName(categories.split(',')[0].trim());
+        if (isValidSchoologyCourseName(candidate, false)) {
+          rawCourseName = candidate;
         }
       }
 
