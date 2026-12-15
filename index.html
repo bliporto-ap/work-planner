@@ -709,119 +709,68 @@
       { color: 'bg-teal-100 text-teal-800 border-teal-200', dot: 'bg-teal-500' },
     ];
 
-    const NON_COURSE_NOISE_REGEX = new RegExp(
-      [
-        // Dates & days of week ("Sept. 8", "Mon 9/12", "Wed classwork", "Friday HW")
-        '^(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)\\.?\\s*\\d{1,2}\\b',
-        '^\\d{1,2}[\\/\\-]\\d{1,2}([\\/\\-]\\d{2,4})?$',
-        '^(mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)(day)?\\b',
-        // Units, chapters, modules, weeks, agendas
-        '^(unit|module|mod|chapter|ch|lesson|week|wk|day|part|step|section|topic|bell\\s*ringer|warm\\s*up|agenda|notes?|classwork|homework|hw|review|test|quiz|exam|lab|project|essay|due|reminder)\\b',
-        // Assignment instructions / qualifiers ("yellow single sheet", "juniors and seniors only")
-        '\\b(single\\s+sheet|double\\s+sided|front\\s+and\\s+back|yellow|blue|pink|green|white|packet|handout|worksheet|only|optional|extra\\s+credit|graded|ungraded|makeup|make-up|retake|late|absent|period\\s*\\d+\\s*only|seniors\\s+only|juniors\\s+only|sophomores\\s+only|freshmen\\s+only)\\b',
-      ].join('|'),
-      'i'
-    );
-
-    const LIKELY_COURSE_REGEX = new RegExp(
-      [
-        '\\b(ap|ib|honors|hon|cp|college\\s+prep|accelerated|acc|intro|introduction|fundamentals|principles|foundations)\\b',
-        '\\b(english|eng|lit|literature|writing|composition|journalism|speech|drama|theater)\\b',
-        '\\b(math|algebra|alg|geometry|geom|precalc|pre-calculus|calculus|calc|statistics|stats|trigonometry|trig)\\b',
-        '\\b(biology|bio|chemistry|chem|physics|anatomy|physiology|environmental|earth\\s+science|astronomy|forensics|science)\\b',
-        '\\b(history|hist|us\\s+history|world\\s+history|euro|government|gov|civics|economics|econ|psychology|psych|sociology|geography)\\b',
-        '\\b(spanish|espanol|español|french|francais|français|latin|german|mandarin|chinese|italian|asl)\\b',
-        '\\b(art|ceramics|drawing|painting|band|chorus|choir|orchestra|music|tv|media|video|engineering|robotics|computer\\s+science|comp\\s+sci|coding|programming|business|accounting|marketing|health|pe|wellness|advisory)\\b',
-        // Course levels like "Algebra II", "English 10", "Spanish 3"
-        '\\b(I{1,3}|IV|V|9|10|11|12|[1-4])\\s*$',
-      ].join('|'),
-      'i'
-    );
-
     function cleanSchoologyCourseName(rawName) {
       if (!rawName) return '';
       return rawName
+        // Remove trailing parenthetical section/year info e.g. "(Section 1)" or "(2025-2026)"
         .replace(/\s*\([^)]*(Sec|Section|Per|Period|Block|Hr|Hour|Term|Quarter|Semester|202\d)[^)]*\)\s*$/i, '')
+        // Remove trailing section/period/block markers after colon, dash, or space
         .replace(/\s*[-:|–—]?\s*\b(Sec(tion)?|Per(iod)?|Block|Hr|Hour|Room|Rm)\s*[-:#]?\s*[a-z0-9-]+\b.*$/i, '')
+        // Remove standard course codes like "HIST-201" or "ENG101"
         .replace(/\b[A-Z]{2,5}[-_]?\d{3,4}[A-Z]?\b/g, '')
+        // Clean up leftover trailing punctuation or whitespace
         .replace(/[:\-|–—]+$/, '')
         .replace(/\s+/g, ' ')
         .trim();
-    }
-
-    function isValidSchoologyCourseName(candidate, hasExplicitSectionMarker = false) {
-      if (!candidate) return false;
-      const cleaned = candidate.trim();
-      if (cleaned.length < 3 || cleaned.length > 55) return false;
-      if (NON_COURSE_NOISE_REGEX.test(cleaned)) return false;
-      // Reject all-lowercase phrases like "la gastronomie" or "yellow single sheet" unless explicitly tagged as a section
-      if (!hasExplicitSectionMarker && cleaned === cleaned.toLowerCase()) return false;
-      // Trust explicit Schoology "Course: Section" formatting or recognizable subject/level patterns
-      return hasExplicitSectionMarker || LIKELY_COURSE_REGEX.test(cleaned);
     }
 
     function extractSchoologyCourse(summary, categories = '', description = '') {
       let cleanTitle = summary;
       let rawCourseName = null;
 
-      // Pattern 1: Explicit DESCRIPTION field ("Course: AP Biology" or "Class: US History")
-      if (description) {
-        const descCourseMatch = description.match(/(?:^|\n|\s)(?:Course|Class)\s*:\s*([^\n\r;]+)/i);
-        if (descCourseMatch) {
-          const candidate = cleanSchoologyCourseName(descCourseMatch[1]);
-          if (isValidSchoologyCourseName(candidate, true)) {
-            rawCourseName = candidate;
-          }
-        }
-      }
-
-      // Pattern 2: Trailing parentheses from Schoology e.g. "Lab Report (AP Biology: Section 2)"
-      // Only strip trailing parentheses from cleanTitle if they actually contain a valid course name
+      // Pattern 1: Trailing parentheses e.g. "Assignment Title (Course Name: Section 1)" or "Assignment Title (Course Name)"
       const parenMatch = summary.match(/^(.*?)\s*\(([^()]+)\)\s*$/);
       if (parenMatch && parenMatch[1].trim().length > 0) {
-        const rawInside = parenMatch[2].trim();
-        const hasSectionColon = /:/.test(rawInside);
-        const insideParen = rawInside.split(':')[0].trim();
-        const candidate = cleanSchoologyCourseName(insideParen);
-
-        if (isValidSchoologyCourseName(candidate, hasSectionColon)) {
-          cleanTitle = parenMatch[1].trim();
-          if (!rawCourseName) rawCourseName = candidate;
-        }
+        cleanTitle = parenMatch[1].trim();
+        const insideParen = parenMatch[2].split(':')[0].trim();
+        rawCourseName = cleanSchoologyCourseName(insideParen);
       }
 
-      // Pattern 3: Leading brackets e.g. "[AP Biology - Sec 2] Lab Report Due"
+      // Pattern 2: Leading brackets e.g. "[AP Biology - Sec 2] Lab Report Due"
       if (!rawCourseName) {
         const bracketMatch = summary.match(/^\[([^\]]+)\]\s*(.+)$/);
         if (bracketMatch) {
-          const rawInside = bracketMatch[1].trim();
-          const hasSectionColon = /:/.test(rawInside);
-          const candidate = cleanSchoologyCourseName(rawInside.split(':')[0]);
-          if (isValidSchoologyCourseName(candidate, hasSectionColon)) {
-            rawCourseName = candidate;
-            cleanTitle = bracketMatch[2].trim();
-          }
+          rawCourseName = cleanSchoologyCourseName(bracketMatch[1].split(':')[0]);
+          cleanTitle = bracketMatch[2].trim();
         }
       }
 
-      // Pattern 4: Prefix with colon e.g. "Algebra II: Chapter 4 Quiz" (strictly validated)
+      // Pattern 3: Prefix with colon e.g. "Course Name - Section 1: Assignment Title" or "Algebra II: Chapter 4 Quiz"
       if (!rawCourseName) {
-        const colonMatch = summary.match(/^([^:]{3,50}):\s+(.+)$/);
-        if (colonMatch) {
+        const colonMatch = summary.match(/^([^:]{2,65}):\s+(.+)$/);
+        if (
+          colonMatch &&
+          !/^(due|reminder|hw|homework|quiz|test|exam|project|essay|lab|reading|unit|module|chapter|ch\.?)$/i.test(
+            colonMatch[1].trim()
+          )
+        ) {
           const prefixBeforeSection = colonMatch[1].split(/\s+[-–—]\s+/)[0].trim();
-          const candidate = cleanSchoologyCourseName(prefixBeforeSection);
-          if (isValidSchoologyCourseName(candidate, false)) {
-            rawCourseName = candidate;
-            cleanTitle = colonMatch[2].trim();
-          }
+          rawCourseName = cleanSchoologyCourseName(prefixBeforeSection);
+          cleanTitle = colonMatch[2].trim();
         }
       }
 
-      // Pattern 5: CATEGORIES property in VEVENT
+      // Pattern 4: CATEGORIES property in VEVENT
       if (!rawCourseName && categories && categories.trim()) {
-        const candidate = cleanSchoologyCourseName(categories.split(',')[0].trim());
-        if (isValidSchoologyCourseName(candidate, false)) {
-          rawCourseName = candidate;
+        const catName = cleanSchoologyCourseName(categories.split(',')[0].trim());
+        if (catName) rawCourseName = catName;
+      }
+
+      // Pattern 5: DESCRIPTION contains "Course: <Name>" or "Class: <Name>"
+      if (!rawCourseName && description) {
+        const descCourseMatch = description.match(/(?:^|\n|\s)(?:Course|Class)\s*:\s*([^\n\r;]+)/i);
+        if (descCourseMatch) {
+          rawCourseName = cleanSchoologyCourseName(descCourseMatch[1]);
         }
       }
 
@@ -1333,7 +1282,21 @@
       },
     ];
 
-    function parseICSContent(icsText) {
+    function getCurrentSchoolYearRange() {
+      const now = new Date();
+      const year = now.getFullYear();
+      const month = now.getMonth(); // 0 = Jan, 7 = Aug
+      const startYear = month >= 7 ? year : year - 1;
+      return {
+        startStr: `${startYear}-08-01`,
+        endStr: `${startYear + 1}-07-31`,
+        label: `Aug ${startYear} – Jul ${startYear + 1}`,
+      };
+    }
+
+    function parseICSContent(icsText, filterToCurrentSchoolYear = true) {
+      const { startStr, endStr } = getCurrentSchoolYearRange();
+      let skippedOutOfYearCount = 0;
       // Unfold RFC 5545 folded lines (CRLF/LF followed by space or tab)
       const unfolded = icsText.replace(/\r?\n[ \t]/g, '');
       const blocks = unfolded.split('BEGIN:VEVENT');
@@ -1368,6 +1331,11 @@
           const rawDate = dtStartMatch[1];
           const rawTime = dtStartMatch[2];
           const formattedDate = `${rawDate.slice(0, 4)}-${rawDate.slice(4, 6)}-${rawDate.slice(6, 8)}`;
+
+          if (filterToCurrentSchoolYear && (formattedDate < startStr || formattedDate > endStr)) {
+            skippedOutOfYearCount++;
+            return;
+          }
           const fullDescWithNewlines = descMatch
             ? descMatch[1].trim().replace(/\\n/gi, '\n').replace(/\\,/g, ',').replace(/\\;/g, ';')
             : '';
@@ -1421,7 +1389,7 @@
       });
 
       const parsedCourses = Array.from(discoveredCoursesMap.values());
-      return { parsedTasks, parsedEvents, parsedCourses };
+      return { parsedTasks, parsedEvents, parsedCourses, skippedOutOfYearCount };
     }
 
     // Export current FocusFlow tasks & benchmarks as an .ics file to subscribe/share back to Schoology or Apple/Google Calendar
@@ -1841,6 +1809,9 @@
       const [autoSyncNewDay, setAutoSyncNewDay] = useState(
         saved?.autoSyncNewDay ?? true
       );
+      const [filterCurrentSchoolYear, setFilterCurrentSchoolYear] = useState(
+        saved?.filterCurrentSchoolYear ?? true
+      );
       const [lastAutoSyncDate, setLastAutoSyncDate] = useState(
         saved?.lastAutoSyncDate || ''
       );
@@ -1986,12 +1957,13 @@
             defaultChunkingEnabled,
             autoChunkMinDays,
             autoSyncNewDay,
+            filterCurrentSchoolYear,
             lastAutoSyncDate,
             lastSaved: new Date().toISOString(),
           })
         );
         setSaveIndicator(ok ? 'Saved on device' : 'Session active');
-      }, [tasks, events, courses, schoologyCourseMap, viewMode, expandedTaskIds, syncStatus, icsUrl, language, defaultChunkingEnabled, autoChunkMinDays, autoSyncNewDay, lastAutoSyncDate]);
+      }, [tasks, events, courses, schoologyCourseMap, viewMode, expandedTaskIds, syncStatus, icsUrl, language, defaultChunkingEnabled, autoChunkMinDays, autoSyncNewDay, filterCurrentSchoolYear, lastAutoSyncDate]);
 
       // Focus Timer Countdown Interval
       useEffect(() => {
@@ -2507,11 +2479,15 @@
       };
 
       const ingestICSText = (text, sourceLabel = 'Schoology feed') => {
-        const { parsedTasks, parsedEvents } = parseICSContent(text);
+        const { parsedTasks, parsedEvents, skippedOutOfYearCount } = parseICSContent(text, filterCurrentSchoolYear);
         if (parsedTasks.length === 0 && parsedEvents.length === 0) {
+          const yearRange = getCurrentSchoolYearRange().label;
           setSyncFeedback({
-            type: 'error',
-            text: 'No calendar events (VEVENT) were found in that .ics feed. Double-check that you copied the full Schoology iCal URL.',
+            type: skippedOutOfYearCount > 0 ? 'warning' : 'error',
+            text:
+              skippedOutOfYearCount > 0
+                ? `Skipped ${skippedOutOfYearCount} archived item${skippedOutOfYearCount === 1 ? '' : 's'} outside the ${yearRange} school year. Uncheck "Current School Year Only" in Settings if you want to import older dates.`
+                : 'No calendar events (VEVENT) were found in that .ics feed. Double-check that you copied the full Schoology iCal URL.',
           });
           return false;
         }
@@ -2630,7 +2606,11 @@
 
         const todayStr = getOffsetDateStr(0);
         setLastAutoSyncDate(todayStr);
-        const msg = `Imported ${newTasks.length} new assignment${newTasks.length === 1 ? '' : 's'} & ${newEvents.length} event${newEvents.length === 1 ? '' : 's'} from ${sourceLabel}.`;
+        const skippedNote =
+          filterCurrentSchoolYear && skippedOutOfYearCount > 0
+            ? ` (Skipped ${skippedOutOfYearCount} outside ${getCurrentSchoolYearRange().label}.)`
+            : '';
+        const msg = `Imported ${newTasks.length} new assignment${newTasks.length === 1 ? '' : 's'} & ${newEvents.length} event${newEvents.length === 1 ? '' : 's'} from ${sourceLabel}.${skippedNote}`;
         setSyncStatus(`Synced today (${newTasks.length + newEvents.length} new)`);
         setSyncFeedback({ type: 'success', text: msg });
         return true;
@@ -5059,6 +5039,19 @@
                       </p>
                     </div>
 
+                    <label className="flex items-center gap-2.5 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={filterCurrentSchoolYear}
+                        onChange={(e) => setFilterCurrentSchoolYear(e.target.checked)}
+                        className="rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+                      />
+                      <span className="text-[11px] text-slate-700">
+                        <strong className="text-slate-900">Current School Year Only ({getCurrentSchoolYearRange().label}):</strong>{' '}
+                        Skip items before Aug 1 or after Jul 31
+                      </span>
+                    </label>
+
                     <div>
                       <label className="block font-bold text-slate-700 mb-1">Schoology Calendar Feed URL (.ics / webcal)</label>
                       <div className="flex gap-2">
@@ -5337,6 +5330,23 @@
                       <p className="text-[11px] text-slate-500 mt-0.5 leading-snug">
                         Automatically refreshes your saved Schoology <code>.ics</code> link the first time you open or wake the planner each day, preserving all completed chunks.
                         {lastAutoSyncDate ? ` Last synced: ${formatDisplayDate(lastAutoSyncDate)}.` : ''}
+                      </p>
+                    </div>
+                  </label>
+
+                  <label className="flex items-start gap-2.5 p-2.5 rounded-lg bg-white border border-sky-200/80 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={filterCurrentSchoolYear}
+                      onChange={(e) => setFilterCurrentSchoolYear(e.target.checked)}
+                      className="mt-0.5 rounded border-slate-300 text-[#1f3657] focus:ring-[#1f3657]"
+                    />
+                    <div className="flex-1">
+                      <div className="font-bold text-[#1f3657]">
+                        Current School Year Only ({getCurrentSchoolYearRange().label})
+                      </div>
+                      <p className="text-[11px] text-slate-500 mt-0.5 leading-snug">
+                        Only imports assignments and events due from August 1 of this school year through July 31 of next year, skipping archived years.
                       </p>
                     </div>
                   </label>
